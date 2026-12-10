@@ -1,4 +1,10 @@
-# SKILLS.md — Using `greenops-scan` as an agent
+---
+name: greenops-scan
+description: Scan AWS accounts for cloud waste and prioritize cost and carbon savings with the free, read-only GreenOps Scan CLI. Use when auditing AWS infrastructure, analyzing scan results, or preparing remediation recommendations.
+compatibility: Requires Node.js, network access, and read-only AWS credentials for the account being scanned.
+---
+
+# Using `greenops-scan` as an agent
 
 This file teaches an AI agent how to drive `greenops-scan` non-interactively, read its
 `--json` output, and turn it into a prioritized, high-impact remediation plan for a
@@ -87,6 +93,7 @@ Filters:
       --min-cost <amount>  Minimum monthly savings (USD) to include  [GREENOPS_MIN_COST]
 
 Other:
+      --weekend-scale-down Suggest scaling non-prod ECS/Fargate services to zero on weekends [GREENOPS_WEEKEND_SCALE_DOWN]
       --endpoint-url <url> Custom API endpoint (e.g. LocalStack)     [GREENOPS_ENDPOINT_URL]
   -h, --help               Show this help message
 ```
@@ -133,6 +140,7 @@ to construct a shell command with flags at all:
 | `GREENOPS_VERBOSE` (`1`/`true`) | `--verbose` |
 | `GREENOPS_SEVERITY` | `--severity` |
 | `GREENOPS_MIN_COST` | `--min-cost` |
+| `GREENOPS_WEEKEND_SCALE_DOWN` (`1`/`true`) | `--weekend-scale-down` |
 | `GREENOPS_ENDPOINT_URL` | `--endpoint-url` |
 
 Explicit CLI flags always win over env vars when both are set.
@@ -157,6 +165,13 @@ mean the run itself is broken (fix invocation or credentials before retrying).
 | `human` (default) | Colorized table + summary, for a person watching a terminal | Never for agent parsing — use `--json` instead |
 | `json` | The full machine-readable `ScanReportDocument` on stdout, no ANSI codes | Default choice for an agent — parse this to prioritize findings |
 | `fix-commands` | A shell script (comments + runnable `aws`/`kubectl`/`terraform` commands) on stdout | When you specifically want ready-to-run remediation commands, e.g. to write to a `.sh` file for human review, or to extract per-finding commands programmatically |
+
+Separately, `--llm-prompts` (human format only, off by default) prints a copy/paste
+prompt under each finding asking a coding agent to fix the resource in the repo's
+actual IaC (Terraform/CDK/CloudFormation/etc.) instead of touching the live resource
+— useful when *you* are the agent being asked to act on a finding found by a human
+running the CLI interactively, or when relaying a finding for someone else's agent to
+pick up. It has no effect on `--json`/`--fix-commands` output.
 
 ## The `--json` schema
 
@@ -184,9 +199,12 @@ shape:
       "savingsConfidence": "medium",
       "monthlyCarbonSavingsKg": 5.92,
       "recommendation": "Right-size this Fargate service — reduce vCPU/memory to match observed utilization",
-      "metadata": { "avgCpuPercent": 0.1, "avgMemoryPercent": 1.3 }
+      "metadata": { "avgCpuPercent": 0.1, "avgMemoryPercent": 1.3 },
+      "tags": { "Project": "checkout", "Environment": "production" }
       // "remediation" / "remediationSafety" are stripped from plain --json output —
       // use --fix-commands to get the runnable `aws` command for this finding.
+      // "tags" is best-effort (AWS only, currently EC2/RDS/ElastiCache/Lambda/EKS/
+      // OpenSearch/S3/CloudFront) — omitted if untagged or unsupported.
     }
   ],
   "summary": {
@@ -250,6 +268,7 @@ shape:
 | `remediation` | string (optional, `--fix-commands` only) | Raw `aws`/`kubectl`/`terraform` command(s), possibly multi-line |
 | `remediationSafety` | object (optional, `--fix-commands` only) | `destructive: boolean`, `warning?`, `backupCommand?`, `context?: { profile, region, accountId }` |
 | `metadata` | object (optional) | Module-specific extra data (e.g. `avgCpuPercent`, `vpcId`, `natGatewayIds`) — useful for building your own custom scoring beyond `monthlySavingsUsd` |
+| `tags` | object (optional) | Best-effort AWS resource tags (e.g. `Project`, `Environment`, `aws:cloudformation:stack-name`) fetched via `ResourceGroupsTaggingAPI` — no extra IAM permissions needed beyond the standard `ReadOnlyAccess` policy. Omitted if the resource is untagged, tag fetching fails, or the resource type isn't supported yet. Great for identifying which team/project/IaC stack owns a flagged resource |
 
 ## Finding the biggest-impact issues
 
